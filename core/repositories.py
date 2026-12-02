@@ -97,6 +97,22 @@ class ProvaRepository:
     def bloquear(prova_id):
         return Prova.objects.select_for_update().get(id=prova_id)
 
+    @staticmethod
+    def itens_agrupados(prova):
+        """Uma linha por produto, com quantas peças estão com a cliente, vendidas e devolvidas."""
+        grupos = list(
+            prova.itens.order_by().values('produto_id').annotate(
+                total=Count('id'),
+                pendentes=Count('id', filter=Q(resultado='pendente')),
+                vendidos=Count('id', filter=Q(resultado='vendido')),
+                devolvidos=Count('id', filter=Q(resultado='devolvido')),
+            )
+        )
+        produtos = Produto.objects.in_bulk([g['produto_id'] for g in grupos])
+        for grupo in grupos:
+            grupo['produto'] = produtos[grupo['produto_id']]
+        return sorted(grupos, key=lambda g: (g['produto'].nome, g['produto'].tamanho, g['produto'].cor))
+
 
 class VendaRepository:
 

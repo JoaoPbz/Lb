@@ -31,29 +31,39 @@
                         <th>Tamanho</th>
                         <th>Cor</th>
                         <th>Preço Venda</th>
+                        <th class="text-center">Peças</th>
                         <th>Situação</th>
                     </tr>
                 </thead>
                 <tbody>
-                    {% for item in itens %}
+                    {% for grupo in grupos %}
                     <tr>
                         {% if prova.status == 'em_prova' %}
-                        <td class="text-center">
-                            {% if item.resultado == 'pendente' %}
-                            <input class="form-check-input item-vendido" type="checkbox" name="itens_vendidos[]"
-                                value="{{ item.id }}" data-preco="{{ item.produto.preco_venda|unlocalize }}"
-                                aria-label="Cliente ficou com {{ item.produto.nome }}">
+                        <td class="text-center text-nowrap">
+                            {% if grupo.pendentes == 1 %}
+                            <input class="form-check-input item-vendido" type="checkbox" name="vendidos_{{ grupo.produto.id }}"
+                                value="1" data-preco="{{ grupo.produto.preco_venda|unlocalize }}"
+                                aria-label="Cliente ficou com {{ grupo.produto.nome }}">
+                            {% elif grupo.pendentes > 1 %}
+                            <div class="input-group input-group-sm mx-auto" style="width: 8rem">
+                                <input type="number" class="form-control item-vendido" name="vendidos_{{ grupo.produto.id }}"
+                                    min="0" max="{{ grupo.pendentes }}" value="0"
+                                    data-preco="{{ grupo.produto.preco_venda|unlocalize }}"
+                                    aria-label="Quantas peças de {{ grupo.produto.nome }} ficaram com a cliente">
+                                <span class="input-group-text">de {{ grupo.pendentes }}</span>
+                            </div>
                             {% endif %}
                         </td>
                         {% endif %}
-                        <td>{{ item.produto.nome }}</td>
-                        <td>{{ item.produto.tamanho }}</td>
-                        <td>{{ item.produto.cor }}</td>
-                        <td>R$ {{ item.produto.preco_venda|moeda }}</td>
+                        <td>{{ grupo.produto.nome }}</td>
+                        <td>{{ grupo.produto.tamanho }}</td>
+                        <td>{{ grupo.produto.cor }}</td>
+                        <td>R$ {{ grupo.produto.preco_venda|moeda }}</td>
+                        <td class="text-center">{{ grupo.total }}</td>
                         <td>
-                            {% if item.resultado == 'vendido' %}<span class="badge bg-success">Vendido</span>
-                            {% elif item.resultado == 'devolvido' %}<span class="badge bg-secondary">Devolvido</span>
-                            {% else %}<span class="badge bg-warning text-dark">Com a cliente</span>{% endif %}
+                            {% if grupo.pendentes %}<span class="badge bg-warning text-dark">{{ grupo.pendentes }} com a cliente</span>{% endif %}
+                            {% if grupo.vendidos %}<span class="badge bg-success">{{ grupo.vendidos }} vendida{{ grupo.vendidos|pluralize }}</span>{% endif %}
+                            {% if grupo.devolvidos %}<span class="badge bg-secondary">{{ grupo.devolvidos }} devolvida{{ grupo.devolvidos|pluralize }}</span>{% endif %}
                         </td>
                     </tr>
                     {% endfor %}
@@ -64,8 +74,8 @@
             {% if prova.status == 'em_prova' %}
             <h6>Resolver Prova</h6>
             <p class="text-muted small">
-                Marque as peças que a cliente ficou. Elas viram uma venda; as demais voltam para o estoque.
-                Sem nenhuma marcada, a prova é registrada como devolvida.
+                Marque (ou informe quantas) as peças com que a cliente ficou. Elas viram uma venda; as demais voltam
+                para o estoque. Sem nenhuma, a prova é registrada como devolvida.
             </p>
             <div class="row" id="campos-venda" style="display:none;">
                 <div class="col-md-4 mb-3">
@@ -108,25 +118,33 @@
 <script>
     const pagamento = document.getElementById('pagamentoSelect');
     const desconto = document.getElementById('descontoSelect');
-    const formatar = valor => valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-    function atualizar() {
-        const marcados = document.querySelectorAll('.item-vendido:checked');
-        const aVista = pagamento.value === 'avista';
-        if (!aVista) desconto.value = '0';
-        document.getElementById('campos-venda').style.display = marcados.length ? '' : 'none';
-        document.getElementById('campoDesconto').style.display = aVista ? '' : 'none';
-        document.getElementById('botaoResolver').textContent = marcados.length
-            ? 'Converter ' + marcados.length + ' peça(s) em venda'
-            : 'Marcar como devolvida';
-
-        let total = 0;
-        marcados.forEach(cb => total += parseFloat(cb.dataset.preco));
-        total = total * (1 - (parseInt(desconto.value) || 0) / 100);
-        document.getElementById('total').textContent = formatar(total);
+    function pecasVendidas(campo) {
+        return campo.type === 'checkbox' ? (campo.checked ? 1 : 0) : (parseInt(campo.value) || 0);
     }
 
-    document.querySelectorAll('.item-vendido').forEach(cb => cb.addEventListener('change', atualizar));
+    function atualizar() {
+        let pecas = 0, total = 0;
+        document.querySelectorAll('.item-vendido').forEach(function (campo) {
+            const qtd = pecasVendidas(campo);
+            pecas += qtd;
+            total += parseFloat(campo.dataset.preco) * qtd;
+        });
+        const aVista = pagamento.value === 'avista';
+        if (!aVista) desconto.value = '0';
+        document.getElementById('campos-venda').style.display = pecas ? '' : 'none';
+        document.getElementById('campoDesconto').style.display = aVista ? '' : 'none';
+        document.getElementById('botaoResolver').textContent = pecas
+            ? 'Converter ' + pecas + ' peça(s) em venda'
+            : 'Marcar como devolvida';
+        total = total * (1 - (parseInt(desconto.value) || 0) / 100);
+        document.getElementById('total').textContent = formatarMoeda(total);
+    }
+
+    document.querySelectorAll('.item-vendido').forEach(function (campo) {
+        campo.addEventListener('input', atualizar);
+        campo.addEventListener('change', atualizar);
+    });
     pagamento.addEventListener('change', atualizar);
     desconto.addEventListener('change', atualizar);
 </script>

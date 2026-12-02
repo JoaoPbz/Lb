@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.test import TestCase
 
 from core.models import Compra, ItemProva, Pagamento, Produto, Venda
-from core.repositories import ProdutoRepository
+from core.repositories import ProdutoRepository, ProvaRepository
 from core.services import (
     ClienteService, CompraService, ProvaService, RegraNegocioError, RelatorioService, VendaService, ler_decimal,
 )
@@ -86,7 +86,7 @@ class VendaServiceTest(TestCase):
         self.assertFalse(Venda.objects.exists())
 
     def test_nao_vende_peca_reservada_em_prova(self):
-        ProvaService.criar(self.cliente.id, HOJE.isoformat(), '', [self.casaco.id])
+        ProvaService.criar(self.cliente.id, HOJE.isoformat(), '', {self.casaco.id: 1})
         with self.assertRaisesMessage(RegraNegocioError, 'Estoque insuficiente'):
             self.criar({self.casaco.id: 1})
 
@@ -124,18 +124,18 @@ class ProvaServiceTest(TestCase):
         self.cliente = fabricas.cliente()
         self.blusa = fabricas.produto(venda='59.90', custo='30.00')
         self.saia = fabricas.produto(codigo='200', nome='Saia', venda='80.00', custo='40.00')
-        self.prova = ProvaService.criar(self.cliente.id, HOJE.isoformat(), '', [self.blusa.id, self.saia.id])
+        self.prova = ProvaService.criar(self.cliente.id, HOJE.isoformat(), '', {self.blusa.id: 1, self.saia.id: 1})
 
     def item(self, produto):
         return self.prova.itens.get(produto=produto)
 
     def test_prova_reserva_as_pecas(self):
         self.assertFalse(ProdutoRepository.disponiveis().exists())
-        with self.assertRaisesMessage(RegraNegocioError, 'não está disponível'):
-            ProvaService.criar(fabricas.cliente('Ana').id, HOJE.isoformat(), '', [self.blusa.id])
+        with self.assertRaisesMessage(RegraNegocioError, 'não tem peças suficientes'):
+            ProvaService.criar(fabricas.cliente('Ana').id, HOJE.isoformat(), '', {self.blusa.id: 1})
 
     def test_devolvida_libera_reserva_sem_criar_venda(self):
-        venda = ProvaService.resolver(self.prova, [], 'fiado', 0)
+        venda = ProvaService.resolver(self.prova, {}, 'fiado', 0)
         self.prova.refresh_from_db()
         self.assertIsNone(venda)
         self.assertEqual(self.prova.status, 'devolvida')
@@ -144,7 +144,7 @@ class ProvaServiceTest(TestCase):
         self.assertEqual(set(self.prova.itens.values_list('resultado', flat=True)), {'devolvido'})
 
     def test_conversao_parcial(self):
-        venda = ProvaService.resolver(self.prova, [self.item(self.blusa).id], 'fiado', 0, HOJE.isoformat())
+        venda = ProvaService.resolver(self.prova, {self.blusa.id: 1}, 'fiado', 0, HOJE.isoformat())
         self.prova.refresh_from_db()
         self.assertEqual(self.prova.status, 'convertida')
         self.assertEqual(venda.prova, self.prova)
@@ -157,25 +157,24 @@ class ProvaServiceTest(TestCase):
         self.assertEqual((self.blusa.quantidade_estoque, self.saia.quantidade_estoque), (0, 1))
 
     def test_conversao_a_vista_fica_quitada(self):
-        itens = [self.item(self.blusa).id, self.item(self.saia).id]
-        venda = ProvaService.resolver(self.prova, itens, 'avista', 10, HOJE.isoformat())
+        venda = ProvaService.resolver(self.prova, {self.blusa.id: 1, self.saia.id: 1}, 'avista', 10, HOJE.isoformat())
         self.assertEqual(venda.total, Decimal('125.91'))
         self.assertEqual(VendaService.calcular_saldo_devedor(venda), 0)
 
     def test_nao_resolve_duas_vezes(self):
-        ProvaService.resolver(self.prova, [], 'fiado', 0)
+        ProvaService.resolver(self.prova, {}, 'fiado', 0)
         with self.assertRaisesMessage(RegraNegocioError, 'já foi resolvida'):
-            ProvaService.resolver(self.prova, [], 'fiado', 0)
+            ProvaService.resolver(self.prova, {}, 'fiado', 0)
 
     def test_erro_na_venda_nao_deixa_prova_pela_metade(self):
         with self.assertRaises(RegraNegocioError):
-            ProvaService.resolver(self.prova, [self.item(self.blusa).id], 'pix', 0)
+            ProvaService.resolver(self.prova, {self.blusa.id: 1}, 'pix', 0)
         self.prova.refresh_from_db()
         self.assertEqual(self.prova.status, 'em_prova')
         self.assertFalse(ItemProva.objects.exclude(resultado='pendente').exists())
 
     def test_excluir_venda_da_prova_reabre_a_prova(self):
-        venda = ProvaService.resolver(self.prova, [self.item(self.blusa).id], 'fiado', 0)
+        venda = ProvaService.resolver(self.prova, {self.blusa.id: 1}, 'fiado', 0)
         VendaService.excluir(venda)
         self.prova.refresh_from_db()
         self.assertEqual(self.prova.status, 'em_prova')
@@ -186,7 +185,52 @@ class ProvaServiceTest(TestCase):
 
     def test_devolucao_antes_da_saida_e_rejeitada(self):
         with self.assertRaises(RegraNegocioError):
-            ProvaService.criar(self.cliente.id, '2026-11-12', '2026-11-01', [fabricas.produto(codigo='9').id])
+            ProvaService.criar(self.cliente.id, '2026-11-12', '2026-11-01', {fabricas.produto(codigo='9').id: 1})
+
+
+class ProvaComQuantidadeTest(TestCase):
+
+    def setUp(self):
+        self.cliente = fabricas.cliente()
+        self.calca = fabricas.produto(codigo='300', nome='Calça', venda='100.00', custo='50.00', estoque=5)
+        self.prova = ProvaService.criar(self.cliente.id, HOJE.isoformat(), '', {self.calca.id: 3})
+
+    def disponivel(self):
+        return ProdutoRepository.ativos().get(id=self.calca.id).disponivel
+
+    def test_varias_pecas_do_mesmo_produto_ficam_reservadas(self):
+        self.assertEqual(self.prova.itens.count(), 3)
+        self.assertEqual(self.disponivel(), 2)
+        with self.assertRaisesMessage(RegraNegocioError, 'disponível 2'):
+            ProvaService.criar(self.cliente.id, HOJE.isoformat(), '', {self.calca.id: 3})
+
+    def test_cliente_fica_com_parte_das_pecas_do_mesmo_produto(self):
+        venda = ProvaService.resolver(self.prova, {self.calca.id: '2'}, 'fiado', 0, HOJE.isoformat())
+        self.assertEqual(venda.itens.get().quantidade, 2)
+        self.assertEqual(venda.total, Decimal('200.00'))
+        resultados = sorted(self.prova.itens.values_list('resultado', flat=True))
+        self.assertEqual(resultados, ['devolvido', 'vendido', 'vendido'])
+        self.calca.refresh_from_db()
+        self.assertEqual(self.calca.quantidade_estoque, 3)
+        self.assertEqual(self.disponivel(), 3)
+
+    def test_nao_vende_mais_pecas_do_que_estao_com_a_cliente(self):
+        with self.assertRaisesMessage(RegraNegocioError, 'só está com 3 peça(s)'):
+            ProvaService.resolver(self.prova, {self.calca.id: 4}, 'fiado', 0)
+        self.assertFalse(Venda.objects.exists())
+
+    def test_quantidade_zero_conta_como_devolvida(self):
+        venda = ProvaService.resolver(self.prova, {self.calca.id: '0'}, 'fiado', 0)
+        self.assertIsNone(venda)
+        self.prova.refresh_from_db()
+        self.assertEqual(self.prova.status, 'devolvida')
+        self.assertEqual(self.disponivel(), 5)
+
+    def test_agrupamento_por_produto(self):
+        ProvaService.resolver(self.prova, {self.calca.id: 1}, 'fiado', 0)
+        (grupo,) = ProvaRepository.itens_agrupados(self.prova)
+        self.assertEqual((grupo['total'], grupo['pendentes'], grupo['vendidos'], grupo['devolvidos']), (3, 0, 1, 2))
+        self.assertEqual(grupo['produto'], self.calca)
 
 
 class CompraServiceTest(TestCase):

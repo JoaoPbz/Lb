@@ -23,7 +23,7 @@ class BackupTest(TestCase):
         self.cliente = fabricas.cliente()
         produto = fabricas.produto(estoque=3)
         VendaService.criar(self.cliente.id, HOJE.isoformat(), 'fiado', 0, {produto.id: 1})
-        ProvaService.criar(self.cliente.id, HOJE.isoformat(), '', [produto.id])
+        ProvaService.criar(self.cliente.id, HOJE.isoformat(), '', {produto.id: 1})
 
     def test_exportar_e_restaurar(self):
         conteudo = BackupService.exportar()

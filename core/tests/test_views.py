@@ -17,7 +17,7 @@ class TelasTest(TestCase):
         cls.cliente = fabricas.cliente()
         cls.produto = fabricas.produto(estoque=5)
         cls.venda = VendaService.criar(cls.cliente.id, HOJE.isoformat(), 'fiado', 0, {cls.produto.id: 1})
-        cls.prova = ProvaService.criar(cls.cliente.id, HOJE.isoformat(), '', [cls.produto.id])
+        cls.prova = ProvaService.criar(cls.cliente.id, HOJE.isoformat(), '', {cls.produto.id: 1})
         cls.despesa = Despesa.objects.create(descricao='Frete', valor=Decimal('12.50'), data=HOJE)
 
     def test_todas_as_telas_abrem(self):
@@ -125,7 +125,7 @@ class FluxosTest(TestCase):
 
     def test_resolver_prova_como_devolvida(self):
         # Regressão: antes dava erro 500 (variável forma_pagamento indefinida)
-        prova = ProvaService.criar(self.cliente.id, '2026-11-12', '', [self.produto.id])
+        prova = ProvaService.criar(self.cliente.id, '2026-11-12', '', {self.produto.id: 1})
         resposta = self.client.post(reverse('resolver_prova', args=[prova.id]), {'forma_pagamento': 'fiado'})
         self.assertRedirects(resposta, reverse('detalhe_prova', args=[prova.id]))
         prova.refresh_from_db()
@@ -133,15 +133,44 @@ class FluxosTest(TestCase):
         self.assertFalse(Venda.objects.exists())
 
     def test_resolver_prova_a_vista_pela_tela(self):
-        prova = ProvaService.criar(self.cliente.id, '2026-11-12', '', [self.produto.id])
-        item = prova.itens.get()
+        prova = ProvaService.criar(self.cliente.id, '2026-11-12', '', {self.produto.id: 1})
         self.client.post(reverse('resolver_prova', args=[prova.id]), {
-            'itens_vendidos[]': [item.id], 'forma_pagamento': 'avista', 'desconto_percentual': '5',
+            f'vendidos_{self.produto.id}': '1', 'forma_pagamento': 'avista', 'desconto_percentual': '5',
             'data': '2026-11-12'})
         venda = Venda.objects.get()
         self.assertEqual(venda.total, Decimal('56.91'))
         self.assertEqual(VendaService.calcular_saldo_devedor(venda), 0)
         self.assertEqual(Prova.objects.get().status, 'convertida')
+
+    def test_nova_prova_com_quantidade(self):
+        resposta = self.client.post(reverse('nova_prova'), {
+            'cliente_id': self.cliente.id, 'data_saida': '2026-12-02',
+            'produtos[]': [self.produto.id], f'quantidade_{self.produto.id}': '2'})
+        prova = Prova.objects.get()
+        self.assertRedirects(resposta, reverse('detalhe_prova', args=[prova.id]))
+        self.assertEqual(prova.itens.count(), 2)
+
+        # Na tela da prova as 2 peças aparecem numa linha só, com "ficou com X de 2"
+        detalhe = self.client.get(reverse('detalhe_prova', args=[prova.id]))
+        self.assertContains(detalhe, f'name="vendidos_{self.produto.id}"', count=1)
+        self.assertContains(detalhe, 'max="2"')
+        self.assertContains(detalhe, '2 com a cliente')
+
+        self.client.post(reverse('resolver_prova', args=[prova.id]), {
+            f'vendidos_{self.produto.id}': '1', 'forma_pagamento': 'fiado', 'data': '2026-12-02'})
+        self.assertEqual(Venda.objects.get().itens.get().quantidade, 1)
+        self.assertContains(self.client.get(reverse('detalhe_prova', args=[prova.id])), '1 vendida')
+
+    def test_nova_prova_com_erro_mantem_o_que_foi_preenchido(self):
+        resposta = self.client.post(reverse('nova_prova'), {
+            'cliente_id': self.cliente.id, 'data_saida': '2026-12-02', 'data_devolucao_prevista': '2026-12-09',
+            'produtos[]': [self.produto.id], f'quantidade_{self.produto.id}': '9'})
+        self.assertContains(resposta, 'não tem peças suficientes')
+        self.assertFalse(Prova.objects.exists())
+        self.assertContains(resposta, f'<option value="{self.cliente.id}" selected>Maria</option>', html=True)
+        self.assertContains(resposta, 'value="2026-12-09"')
+        self.assertContains(resposta, 'value="9"')
+        self.assertRegex(resposta.content.decode(), rf'value="{self.produto.id}"[^>]*\schecked')
 
     def test_registrar_pagamento_acima_do_saldo(self):
         venda = VendaService.criar(self.cliente.id, '2026-11-12', 'fiado', 0, {self.produto.id: 1})
@@ -170,7 +199,7 @@ class FluxosTest(TestCase):
         self.assertEqual(outro.codigo_marca, '200')
 
     def test_estoque_nao_pode_ficar_abaixo_das_pecas_em_prova(self):
-        ProvaService.criar(self.cliente.id, '2026-11-12', '', [self.produto.id])
+        ProvaService.criar(self.cliente.id, '2026-11-12', '', {self.produto.id: 1})
         resposta = self.client.post(reverse('editar_produto', args=[self.produto.id]), {
             'codigo_marca': '100', 'nome': 'Blusa', 'tamanho': 'M', 'cor': 'Azul',
             'preco_custo': '30', 'preco_venda': '59.90', 'quantidade_estoque': '0'})

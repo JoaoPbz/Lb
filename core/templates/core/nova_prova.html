@@ -1,5 +1,4 @@
 {% extends 'core/base.html' %}
-{% load filtros %}
 
 {% block title %}Nova Prova{% endblock %}
 
@@ -17,41 +16,31 @@
                     <select name="cliente_id" class="form-select" required>
                         <option value="">Selecione...</option>
                         {% for cliente in clientes %}
-                        <option value="{{ cliente.id }}">{{ cliente.nome }}</option>
+                        <option value="{{ cliente.id }}" {% if cliente.id == dados.cliente_id %}selected{% endif %}>{{ cliente.nome }}</option>
                         {% endfor %}
                     </select>
                 </div>
                 <div class="col-md-4 mb-3">
                     <label class="form-label">Data de Saída</label>
-                    <input type="date" name="data_saida" class="form-control" required>
+                    <input type="date" name="data_saida" class="form-control" value="{{ dados.data_saida|default:'' }}" required>
                 </div>
                 <div class="col-md-4 mb-3">
                     <label class="form-label">Devolução Prevista</label>
-                    <input type="date" name="data_devolucao_prevista" class="form-control" data-sem-padrao>
+                    <input type="date" name="data_devolucao_prevista" class="form-control"
+                        value="{{ dados.data_devolucao_prevista|default:'' }}" data-sem-padrao>
                 </div>
             </div>
 
             <hr>
             <h6>Produtos para prova</h6>
-            <p class="text-muted small">As peças ficam reservadas enquanto a prova estiver aberta.</p>
-            <input type="search" id="busca-produto" class="form-control mb-3"
-                placeholder="Buscar produto por nome, código, tamanho ou cor...">
-            {% for produto in produtos %}
-            <div class="form-check produto-item">
-                <input class="form-check-input" type="checkbox" name="produtos[]" value="{{ produto.id }}"
-                    id="produto-{{ produto.id }}">
-                <label class="form-check-label" for="produto-{{ produto.id }}">
-                    {{ produto.codigo_marca }} · {{ produto.nome }} — {{ produto.tamanho }} {{ produto.cor }}
-                    — R$ {{ produto.preco_venda|moeda }}
-                    <small class="text-muted">({{ produto.disponivel }} disponível)</small>
-                </label>
+            {% include 'core/_seletor_produtos.html' with instrucao='Marque o produto e escolha quantas peças vão para a prova. Elas ficam reservadas enquanto a prova estiver aberta.' %}
+
+            <div class="alert alert-info mt-3">
+                <strong>Saindo para prova: <span id="resumo-prova">nenhuma peça</span></strong>
             </div>
-            {% empty %}
-            <p class="text-muted">Nenhum produto disponível no estoque.</p>
-            {% endfor %}
 
             <div class="d-flex gap-2 mt-3">
-                <button type="submit" class="btn btn-success">Salvar Prova</button>
+                <button type="submit" class="btn btn-success" id="salvar-prova">Salvar Prova</button>
                 <a href="{% url 'provas' %}" class="btn btn-secondary">Cancelar</a>
             </div>
         </form>
@@ -61,6 +50,14 @@
 
 {% block scripts %}
 <script>
-    ativarBusca('busca-produto', '.produto-item');
+    function atualizarResumo() {
+        const soma = somarSelecionados();
+        document.getElementById('resumo-prova').textContent = soma.pecas
+            ? soma.pecas + ' peça(s) de ' + soma.produtos + ' produto(s) — R$ ' + formatarMoeda(soma.valor)
+            : 'nenhuma peça';
+    }
+
+    ativarSeletorProdutos('salvar-prova', atualizarResumo);
+    atualizarResumo();
 </script>
 {% endblock %}

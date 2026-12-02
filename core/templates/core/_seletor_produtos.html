@@ -1,0 +1,27 @@
+{% load filtros l10n %}
+<p class="text-muted small mb-2">{{ instrucao }}</p>
+<input type="search" id="busca-produto" class="form-control mb-3"
+    placeholder="Buscar produto por nome, código, tamanho ou cor...">
+{% for produto in produtos %}
+<div class="border rounded px-2 py-1 mb-1 produto-item{% if produto.marcado %} border-primary bg-light{% endif %}">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <input class="form-check-input mt-0" type="checkbox" name="produtos[]" value="{{ produto.id }}"
+            id="produto-{{ produto.id }}" data-preco="{{ produto.preco_venda|unlocalize }}"
+            {% if produto.marcado %}checked{% endif %}>
+        <label class="form-check-label flex-grow-1 py-1" for="produto-{{ produto.id }}">
+            <span class="texto-busca">{{ produto.codigo_marca }} · {{ produto.nome }} — {{ produto.tamanho }} {{ produto.cor }}</span>
+            — R$ {{ produto.preco_venda|moeda }}
+            <small class="text-muted">({{ produto.disponivel }} disponível)</small>
+        </label>
+        <div class="input-group input-group-sm campo-quantidade{% if not produto.marcado %} d-none{% endif %}" style="width: 10.5rem">
+            <span class="input-group-text">Qtd</span>
+            <input type="number" name="quantidade_{{ produto.id }}" class="form-control quantidade" min="1"
+                max="{{ produto.disponivel }}" value="{{ produto.quantidade|default:1 }}"
+                aria-label="Quantidade de {{ produto.nome }}" {% if not produto.marcado %}disabled{% endif %}>
+            <span class="input-group-text">de {{ produto.disponivel }}</span>
+        </div>
+    </div>
+</div>
+{% empty %}
+<p class="text-muted">Nenhum produto disponível no estoque.</p>
+{% endfor %}

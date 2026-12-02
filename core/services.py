@@ -1,4 +1,4 @@
-from collections import Counter
+from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -63,6 +63,15 @@ def ler_ids(valores):
         return {int(v) for v in valores}
     except (TypeError, ValueError):
         raise RegraNegocioError('Seleção de itens inválida.')
+
+
+def ler_quantidades(quantidades, minimo=1):
+    """Converte {produto_id: quantidade} vindo do formulário em inteiros validados."""
+    itens = {}
+    for produto_id, quantidade in quantidades.items():
+        (pid,) = ler_ids([produto_id])
+        itens[pid] = ler_inteiro(quantidade, 'Quantidade', minimo=minimo)
+    return itens
 
 
 def _buscar_cliente(cliente_id):
@@ -176,10 +185,7 @@ class VendaService:
         if forma_pagamento != Venda.FORMA_COM_DESCONTO:
             desconto = 0  # desconto só vale para pagamento à vista
 
-        itens = {}
-        for produto_id, quantidade in quantidades.items():
-            (pid,) = ler_ids([produto_id])
-            itens[pid] = ler_inteiro(quantidade, 'Quantidade', minimo=1)
+        itens = ler_quantidades(quantidades)
         if not itens:
             raise RegraNegocioError('Selecione ao menos um produto.')
 
@@ -244,51 +250,69 @@ class VendaService:
 class ProvaService:
 
     @staticmethod
-    def criar(cliente_id, data_saida, data_devolucao_prevista, produto_ids):
+    def criar(cliente_id, data_saida, data_devolucao_prevista, quantidades):
+        """Registra a prova. `quantidades` mapeia produto_id -> número de peças que saem para prova.
+
+        Cada peça vira um ItemProva, para que a cliente possa ficar com só parte delas.
+        """
         cliente = _buscar_cliente(cliente_id)
         data_saida = ler_data(data_saida, 'Data de saída')
         data_devolucao = ler_data(data_devolucao_prevista, 'Devolução prevista', obrigatoria=False)
         if data_devolucao and data_devolucao < data_saida:
             raise RegraNegocioError('A devolução prevista não pode ser antes da data de saída.')
-        ids = ler_ids(produto_ids)
-        if not ids:
+        itens = ler_quantidades(quantidades)
+        if not itens:
             raise RegraNegocioError('Selecione ao menos um produto para a prova.')
 
         with transaction.atomic():
-            produtos = ProdutoRepository.bloquear(ids)
-            reservados = ProdutoRepository.quantidade_reservada(ids)
-            for pid in ids:
+            produtos = ProdutoRepository.bloquear(itens)
+            reservados = ProdutoRepository.quantidade_reservada(itens)
+            for pid, quantidade in itens.items():
                 produto = produtos.get(pid)
                 if produto is None or not produto.ativo:
                     raise RegraNegocioError('Um dos produtos selecionados não existe ou está inativo.')
-                if produto.quantidade_estoque - reservados.get(pid, 0) < 1:
-                    raise RegraNegocioError(f'"{produto}" não está disponível (sem estoque ou já em outra prova).')
+                disponivel = produto.quantidade_estoque - reservados.get(pid, 0)
+                if quantidade > disponivel:
+                    raise RegraNegocioError(
+                        f'"{produto}" não tem peças suficientes: disponível {max(disponivel, 0)} '
+                        '(sem estoque ou já em outra prova).')
             prova = Prova.objects.create(
                 cliente=cliente, data_saida=data_saida, data_devolucao_prevista=data_devolucao, status='em_prova')
-            ItemProva.objects.bulk_create([ItemProva(prova=prova, produto_id=pid) for pid in ids])
+            ItemProva.objects.bulk_create([
+                ItemProva(prova=prova, produto_id=pid) for pid, quantidade in itens.items() for _ in range(quantidade)
+            ])
         return prova
 
     @staticmethod
-    def resolver(prova, itens_vendidos_ids, forma_pagamento, desconto_percentual, data=None):
-        """Fecha a prova: os itens marcados viram venda e o restante volta para a loja."""
-        vendidos_ids = ler_ids(itens_vendidos_ids)
+    def resolver(prova, vendidos_por_produto, forma_pagamento, desconto_percentual, data=None):
+        """Fecha a prova. `vendidos_por_produto` mapeia produto_id -> peças com que a cliente ficou;
+        essas viram venda e o restante volta para a loja."""
+        vendidos = {pid: qtd for pid, qtd in ler_quantidades(vendidos_por_produto, minimo=0).items() if qtd}
         with transaction.atomic():
             prova = ProvaRepository.bloquear(prova.pk)
             if prova.status != 'em_prova':
                 raise RegraNegocioError('Esta prova já foi resolvida.')
-            pendentes = {item.id: item for item in prova.itens.filter(resultado='pendente')}
-            if not vendidos_ids <= pendentes.keys():
-                raise RegraNegocioError('Seleção de itens inválida.')
+            pendentes_por_produto = defaultdict(list)
+            for item in prova.itens.filter(resultado='pendente').select_related('produto').order_by('id'):
+                pendentes_por_produto[item.produto_id].append(item)
 
-            ItemProva.objects.filter(id__in=pendentes.keys() - vendidos_ids).update(resultado='devolvido')
+            vendidos_ids = []
+            for pid, quantidade in vendidos.items():
+                pendentes = pendentes_por_produto.get(pid, [])
+                if quantidade > len(pendentes):
+                    nome = pendentes[0].produto if pendentes else 'um dos produtos'
+                    raise RegraNegocioError(f'A cliente só está com {len(pendentes)} peça(s) de "{nome}".')
+                vendidos_ids += [item.id for item in pendentes[:quantidade]]
+
+            todos_pendentes = [item.id for itens in pendentes_por_produto.values() for item in itens]
+            ItemProva.objects.filter(id__in=todos_pendentes).exclude(id__in=vendidos_ids).update(resultado='devolvido')
             ItemProva.objects.filter(id__in=vendidos_ids).update(resultado='vendido')
 
             venda = None
-            if vendidos_ids:
-                quantidades = Counter(pendentes[i].produto_id for i in vendidos_ids)
+            if vendidos:
                 venda = VendaService.criar(
                     prova.cliente_id, data or date.today().isoformat(), forma_pagamento,
-                    desconto_percentual, quantidades, origem='prova', prova=prova,
+                    desconto_percentual, vendidos, origem='prova', prova=prova,
                 )
             prova.status = 'convertida' if venda else 'devolvida'
             prova.save(update_fields=['status'])

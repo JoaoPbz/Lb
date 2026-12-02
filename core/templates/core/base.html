@@ -95,6 +95,47 @@
             });
             return campo;
         }
+
+        // Lista de produtos com caixinha + quantidade (core/_seletor_produtos.html).
+        // A quantidade só aparece, é validada e é enviada para produto marcado.
+        function ativarSeletorProdutos(idBotaoSalvar, aoMudar) {
+            const busca = ativarBusca('busca-produto', '.produto-item');
+            document.querySelectorAll('.produto-item').forEach(function (item) {
+                const caixa = item.querySelector('input[name="produtos[]"]');
+                const quantidade = item.querySelector('.quantidade');
+                caixa.addEventListener('change', function () {
+                    item.querySelector('.campo-quantidade').classList.toggle('d-none', !caixa.checked);
+                    item.classList.toggle('border-primary', caixa.checked);
+                    item.classList.toggle('bg-light', caixa.checked);
+                    quantidade.disabled = !caixa.checked;
+                    if (caixa.checked) {
+                        quantidade.focus();
+                        quantidade.select();
+                    }
+                    aoMudar();
+                });
+                quantidade.addEventListener('input', aoMudar);
+            });
+            // Mostra a lista inteira antes de enviar, para o navegador conseguir apontar um campo com problema
+            document.getElementById(idBotaoSalvar).addEventListener('click', function () {
+                busca.value = '';
+                document.querySelectorAll('.produto-item').forEach(item => item.classList.remove('d-none'));
+            });
+        }
+
+        // Soma dos produtos marcados: {produtos, pecas, valor}
+        function somarSelecionados() {
+            const soma = { produtos: 0, pecas: 0, valor: 0 };
+            document.querySelectorAll('input[name="produtos[]"]:checked').forEach(function (caixa) {
+                const qtd = parseInt(caixa.closest('.produto-item').querySelector('.quantidade').value) || 0;
+                soma.produtos += 1;
+                soma.pecas += qtd;
+                soma.valor += parseFloat(caixa.dataset.preco) * qtd;
+            });
+            return soma;
+        }
+
+        const formatarMoeda = valor => valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     </script>
     {% block scripts %}{% endblock %}
 </body>

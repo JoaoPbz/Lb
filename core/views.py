@@ -135,20 +135,44 @@ def provas(request):
     return render(request, 'core/provas.html', {'provas': ProvaRepository.listar(), 'hoje': date.today()})
 
 
+def _quantidades_marcadas(request):
+    """{produto_id: quantidade} dos produtos marcados na lista de seleção."""
+    return {pid: request.POST.get(f'quantidade_{pid}', 1) for pid in request.POST.getlist('produtos[]')}
+
+
+def _produtos_para_selecao(request):
+    """Produtos disponíveis; depois de um erro, volta com as marcações e quantidades enviadas."""
+    produtos = list(ProdutoRepository.disponiveis())
+    if request.method == 'POST':
+        marcados = set(request.POST.getlist('produtos[]'))
+        for produto in produtos:
+            produto.marcado = str(produto.id) in marcados
+            produto.quantidade = request.POST.get(f'quantidade_{produto.id}') or 1
+    return produtos
+
+
 def nova_prova(request):
     if request.method == 'POST':
         try:
             prova = ProvaService.criar(
                 request.POST.get('cliente_id'), request.POST.get('data_saida'),
-                request.POST.get('data_devolucao_prevista'), request.POST.getlist('produtos[]'),
+                request.POST.get('data_devolucao_prevista'), _quantidades_marcadas(request),
             )
             messages.success(request, 'Prova registrada.')
             return redirect('detalhe_prova', id=prova.id)
         except RegraNegocioError as erro:
             messages.error(request, str(erro))
+    dados = {}
+    if request.method == 'POST':
+        dados = {
+            'cliente_id': _inteiro_ou_none(request.POST.get('cliente_id')),
+            'data_saida': request.POST.get('data_saida'),
+            'data_devolucao_prevista': request.POST.get('data_devolucao_prevista'),
+        }
     return render(request, 'core/nova_prova.html', {
         'clientes': ClienteRepository.listar(),
-        'produtos': ProdutoRepository.disponiveis(),
+        'produtos': _produtos_para_selecao(request),
+        'dados': dados,
     })
 
 
@@ -156,7 +180,7 @@ def detalhe_prova(request, id):
     prova = get_object_or_404(Prova.objects.select_related('cliente'), id=id)
     return render(request, 'core/detalhe_prova.html', {
         'prova': prova,
-        'itens': prova.itens.select_related('produto'),
+        'grupos': ProvaRepository.itens_agrupados(prova),
         'venda': prova.vendas.first(),
         'hoje': date.today(),
         'formas_pagamento': Venda.FORMA_PAGAMENTO_CHOICES,
@@ -166,9 +190,11 @@ def detalhe_prova(request, id):
 @require_POST
 def resolver_prova(request, id):
     prova = get_object_or_404(Prova, id=id)
+    prefixo = 'vendidos_'
+    vendidos = {chave[len(prefixo):]: valor or 0 for chave, valor in request.POST.items() if chave.startswith(prefixo)}
     try:
         venda = ProvaService.resolver(
-            prova, request.POST.getlist('itens_vendidos[]'), request.POST.get('forma_pagamento'),
+            prova, vendidos, request.POST.get('forma_pagamento'),
             request.POST.get('desconto_percentual', 0), request.POST.get('data'),
         )
         messages.success(request, 'Prova convertida em venda.' if venda else 'Prova marcada como devolvida.')
@@ -198,11 +224,10 @@ def vendas(request):
 
 def nova_venda(request):
     if request.method == 'POST':
-        quantidades = {pid: request.POST.get(f'quantidade_{pid}', 1) for pid in request.POST.getlist('produtos[]')}
         try:
             VendaService.criar(
                 request.POST.get('cliente_id'), request.POST.get('data'), request.POST.get('forma_pagamento'),
-                request.POST.get('desconto_percentual', 0), quantidades,
+                request.POST.get('desconto_percentual', 0), _quantidades_marcadas(request),
             )
             messages.success(request, 'Venda registrada.')
             return redirect('vendas')
@@ -210,13 +235,9 @@ def nova_venda(request):
             messages.error(request, str(erro))
 
     # Em caso de erro, a tela volta com o que já tinha sido preenchido
-    produtos = list(ProdutoRepository.disponiveis())
+    produtos = _produtos_para_selecao(request)
     dados = {}
     if request.method == 'POST':
-        marcados = set(request.POST.getlist('produtos[]'))
-        for produto in produtos:
-            produto.marcado = str(produto.id) in marcados
-            produto.quantidade = request.POST.get(f'quantidade_{produto.id}') or 1
         dados = {
             'cliente_id': _inteiro_ou_none(request.POST.get('cliente_id')),
             'data': request.POST.get('data'),

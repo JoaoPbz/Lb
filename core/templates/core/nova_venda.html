@@ -48,26 +48,7 @@
 
             <hr>
             <h6>Produtos</h6>
-            <p class="text-muted small mb-2">Marque o produto e ajuste a quantidade ao lado.</p>
-            <input type="search" id="busca-produto" class="form-control mb-3"
-                placeholder="Buscar produto por nome, código, tamanho ou cor...">
-            {% for produto in produtos %}
-            <div class="d-flex align-items-center gap-2 mb-1 produto-item">
-                <input class="form-check-input mt-0" type="checkbox" name="produtos[]" value="{{ produto.id }}"
-                    id="produto-{{ produto.id }}" data-preco="{{ produto.preco_venda|unlocalize }}"
-                    {% if produto.marcado %}checked{% endif %}>
-                <input type="number" name="quantidade_{{ produto.id }}" class="form-control form-control-sm quantidade"
-                    style="width: 5rem" min="1" max="{{ produto.disponivel }}" value="{{ produto.quantidade|default:1 }}"
-                    aria-label="Quantidade de {{ produto.nome }}" {% if not produto.marcado %}disabled{% endif %}>
-                <label class="form-check-label" for="produto-{{ produto.id }}">
-                    {{ produto.codigo_marca }} · {{ produto.nome }} — {{ produto.tamanho }} {{ produto.cor }}
-                    — R$ {{ produto.preco_venda|moeda }}
-                    <small class="text-muted">({{ produto.disponivel }} disponível)</small>
-                </label>
-            </div>
-            {% empty %}
-            <p class="text-muted">Nenhum produto disponível no estoque.</p>
-            {% endfor %}
+            {% include 'core/_seletor_produtos.html' with instrucao='Marque o produto e escolha quantas peças estão sendo vendidas.' %}
 
             <div class="alert alert-info mt-3">
                 <strong>Total: R$ <span id="total-venda">0,00</span></strong>
@@ -88,21 +69,13 @@
 <script>
     const forma = document.getElementById('forma_pagamento');
     const desconto = document.getElementById('desconto_percentual');
-    const busca = ativarBusca('busca-produto', '.produto-item');
-    const formatar = valor => valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     function calcularTotal() {
-        let total = 0, pecas = 0, produtos = 0;
-        document.querySelectorAll('input[name="produtos[]"]:checked').forEach(function (cb) {
-            const qtd = parseInt(cb.closest('.produto-item').querySelector('.quantidade').value) || 0;
-            total += parseFloat(cb.dataset.preco) * qtd;
-            pecas += qtd;
-            produtos += 1;
-        });
-        total = total * (1 - (parseInt(desconto.value) || 0) / 100);
-        document.getElementById('total-venda').textContent = formatar(total);
-        document.getElementById('resumo-itens').textContent = produtos
-            ? '(' + produtos + ' produto(s), ' + pecas + ' peça(s))' : '';
+        const soma = somarSelecionados();
+        const total = soma.valor * (1 - (parseInt(desconto.value) || 0) / 100);
+        document.getElementById('total-venda').textContent = formatarMoeda(total);
+        document.getElementById('resumo-itens').textContent = soma.produtos
+            ? '(' + soma.produtos + ' produto(s), ' + soma.pecas + ' peça(s))' : '';
     }
 
     function atualizarDesconto() {
@@ -112,24 +85,9 @@
         calcularTotal();
     }
 
-    // A quantidade só vale para produto marcado; desabilitada, ela nem é validada nem enviada
-    document.querySelectorAll('input[name="produtos[]"]').forEach(function (cb) {
-        cb.addEventListener('change', function () {
-            const quantidade = cb.closest('.produto-item').querySelector('.quantidade');
-            quantidade.disabled = !cb.checked;
-            calcularTotal();
-        });
-    });
-    document.querySelectorAll('.quantidade').forEach(i => i.addEventListener('input', calcularTotal));
+    ativarSeletorProdutos('salvar-venda', calcularTotal);
     forma.addEventListener('change', atualizarDesconto);
     desconto.addEventListener('change', calcularTotal);
-
-    // Antes de enviar, mostra a lista inteira para o navegador conseguir apontar um campo com problema
-    document.getElementById('salvar-venda').addEventListener('click', function () {
-        busca.value = '';
-        document.querySelectorAll('.produto-item').forEach(item => item.classList.remove('d-none'));
-    });
-
     atualizarDesconto();
 </script>
 {% endblock %}
