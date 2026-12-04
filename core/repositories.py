@@ -60,6 +60,15 @@ class ProdutoRepository:
         return Produto.objects.filter(ativo=False).order_by('nome', 'tamanho', 'cor')
 
     @staticmethod
+    def totais():
+        """Peças da loja (incluindo as em prova) e quanto valem a preço de custo e de venda."""
+        return Produto.objects.filter(ativo=True).aggregate(
+            pecas=Coalesce(Sum('quantidade_estoque'), 0),
+            custo=Coalesce(Sum(F('preco_custo') * F('quantidade_estoque'), output_field=MOEDA), ZERO),
+            venda=Coalesce(Sum(F('preco_venda') * F('quantidade_estoque'), output_field=MOEDA), ZERO),
+        )
+
+    @staticmethod
     def disponiveis():
         return ProdutoRepository.ativos().filter(disponivel__gt=0)
 

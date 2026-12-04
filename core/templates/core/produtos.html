@@ -7,9 +7,16 @@
 <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-4">
     <h2>Estoque</h2>
     <div class="d-flex gap-2">
+        <a href="{% url 'exportar_estoque' %}" class="btn btn-success">📄 Exportar Excel</a>
         <a href="{% url 'produtos_inativos' %}" class="btn btn-outline-secondary">Inativos</a>
         <a href="{% url 'nova_compra' %}" class="btn btn-success">+ Nova Compra</a>
     </div>
+</div>
+
+<div class="row g-3 mb-4">
+    {% include 'core/_indicador.html' with titulo='Peças em estoque' valor=totais.pecas unidade='peça' cor='primary' coluna='col-12 col-md-4' ajuda='Todas as peças da loja, incluindo as que estão em prova.' %}
+    {% include 'core/_indicador.html' with titulo='Valor a preço de custo' valor=totais.custo cor='warning' coluna='col-12 col-md-4' ajuda='Quanto as peças em estoque custaram.' %}
+    {% include 'core/_indicador.html' with titulo='Valor a preço de venda' valor=totais.venda cor='success' coluna='col-12 col-md-4' ajuda='Quanto entra se todas as peças forem vendidas.' %}
 </div>
 
 <input type="search" id="busca" class="form-control mb-3" placeholder="Buscar por nome, código, tamanho ou cor...">

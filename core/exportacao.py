@@ -1,8 +1,10 @@
+from datetime import date
+
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from .repositories import ClienteRepository, VendaRepository
+from .repositories import ClienteRepository, ProdutoRepository, VendaRepository
 from .services import ClienteService
 
 FORMATO_MOEDA = '"R$" #,##0.00'
@@ -79,4 +81,34 @@ def gerar_saldo_clientes():
         _formatar_linha(ws, {3: FORMATO_MOEDA, 4: FORMATO_MOEDA, 5: FORMATO_MOEDA})
 
     _ajustar_larguras(ws, 5)
+    return wb
+
+
+def gerar_estoque():
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Estoque"
+    _titulo(ws, f"Estoque — {date.today():%d/%m/%Y}", 7)
+    ws.append([])
+
+    _cabecalho(ws, ['Código', 'Nome', 'Tamanho', 'Cor', 'Quantidade', 'Preço de Custo', 'Preço de Venda'])
+    for produto in ProdutoRepository.ativos():
+        ws.append([produto.codigo_marca, produto.nome, produto.tamanho, produto.cor, produto.quantidade_estoque,
+                   produto.preco_custo, produto.preco_venda])
+        _formatar_linha(ws, {6: FORMATO_MOEDA, 7: FORMATO_MOEDA})
+        ws.cell(row=ws.max_row, column=5).alignment = Alignment(horizontal='center')
+    ws.freeze_panes = 'A4'
+    ws.auto_filter.ref = f"A3:G{ws.max_row}"
+
+    ws.append([])
+    totais = ProdutoRepository.totais()
+    for rotulo, valor in [('Total de peças:', totais['pecas']), ('Estoque a preço de custo:', totais['custo']),
+                          ('Estoque a preço de venda:', totais['venda'])]:
+        ws.append(['', '', '', '', '', rotulo, valor])
+        ws.cell(row=ws.max_row, column=6).font = Font(bold=True)
+        ws.cell(row=ws.max_row, column=7).font = Font(bold=True)
+        if rotulo != 'Total de peças:':
+            _formatar_linha(ws, {7: FORMATO_MOEDA})
+
+    _ajustar_larguras(ws, 7)
     return wb

@@ -8,7 +8,7 @@ from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_POST
 
 from .backup import BackupService
-from .exportacao import gerar_extrato_cliente, gerar_saldo_clientes
+from .exportacao import gerar_estoque, gerar_extrato_cliente, gerar_saldo_clientes
 from .forms import ClienteForm, DespesaForm, ProdutoForm
 from .models import Cliente, Despesa, Pagamento, Produto, Prova, Venda
 from .repositories import ClienteRepository, DespesaRepository, ProdutoRepository, ProvaRepository, VendaRepository
@@ -89,7 +89,13 @@ def exportar_clientes_excel(request):
 # ---------- Produtos e compras ----------
 
 def produtos(request):
-    return render(request, 'core/produtos.html', {'produtos': ProdutoRepository.ativos()})
+    return render(request, 'core/produtos.html', {
+        'produtos': ProdutoRepository.ativos(), 'totais': ProdutoRepository.totais(),
+    })
+
+
+def exportar_estoque(request):
+    return _planilha(gerar_estoque(), f'estoque_{date.today():%Y-%m-%d}.xlsx')
 
 
 def produtos_inativos(request):

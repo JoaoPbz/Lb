@@ -36,11 +36,34 @@ class TelasTest(TestCase):
                 self.assertEqual(self.client.get(url).status_code, 200)
 
     def test_exportacoes(self):
-        for url in [reverse('exportar_extrato', args=[self.cliente.id]), reverse('exportar_clientes_excel')]:
+        for url in [reverse('exportar_extrato', args=[self.cliente.id]), reverse('exportar_clientes_excel'),
+                    reverse('exportar_estoque')]:
             resposta = self.client.get(url)
             self.assertEqual(resposta.status_code, 200)
             self.assertIn('spreadsheetml', resposta['Content-Type'])
         self.assertIn('backup_', self.client.get(reverse('backup'))['Content-Disposition'])
+
+    def test_planilha_de_estoque(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        resposta = self.client.get(reverse('exportar_estoque'))
+        self.assertIn('estoque_', resposta['Content-Disposition'])
+        linhas = list(load_workbook(BytesIO(resposta.content)).active.values)
+        self.assertEqual(linhas[2], ('Código', 'Nome', 'Tamanho', 'Cor', 'Quantidade', 'Preço de Custo', 'Preço de Venda'))
+        p = self.produto
+        self.assertEqual(linhas[3], (p.codigo_marca, p.nome, p.tamanho, p.cor, 4, float(p.preco_custo), float(p.preco_venda)))
+        self.assertEqual(linhas[-3][5:], ('Total de peças:', 4))
+        self.assertEqual(linhas[-1][5:], ('Estoque a preço de venda:', float(p.preco_venda * 4)))
+
+    def test_totais_na_tela_de_estoque(self):
+        # Peças em prova continuam contando; produto inativo não entra
+        fabricas.produto(codigo='200', custo='10.00', venda='25.00', estoque=2)
+        fabricas.produto(codigo='300', custo='99.00', venda='99.00', estoque=7, ativo=False)
+        resposta = self.client.get(reverse('produtos'))
+        self.assertEqual(resposta.context['totais'],
+                         {'pecas': 6, 'custo': Decimal('140.00'), 'venda': Decimal('289.60')})
+        self.assertContains(resposta, '6 peças')
+        self.assertContains(resposta, 'R$ 289,60')
 
     def test_dashboard_com_parametros_invalidos(self):
         resposta = self.client.get(reverse('dashboard') + '?mes=abc&ano=99999')
