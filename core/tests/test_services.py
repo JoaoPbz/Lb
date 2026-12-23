@@ -316,3 +316,27 @@ class ClienteERelatorioTest(TestCase):
         abril = RelatorioService.calcular_resumo_mensal(4, 2026)
         self.assertEqual(abril['faturamento'], 0)
         self.assertEqual(abril['recebido'], Decimal('80.00'))
+
+
+class ConferirDuplicadosTest(TestCase):
+
+    def test_aponta_venda_e_pagamento_gravados_em_dobro(self):
+        from io import StringIO
+        from django.core.management import call_command
+        cliente = fabricas.cliente()
+        produto = fabricas.produto(estoque=5)
+        saida = StringIO()
+        call_command('conferir_duplicados', stdout=saida)
+        self.assertIn('Nenhum registro duplicado', saida.getvalue())
+
+        venda = VendaService.criar(cliente.id, HOJE.isoformat(), 'fiado', 0, {produto.id: 1})
+        VendaService.criar(cliente.id, HOJE.isoformat(), 'avista', 0, {produto.id: 1})  # forma diferente: não é duplicada
+        dobrada = VendaService.criar(cliente.id, HOJE.isoformat(), 'avista', 0, {produto.id: 1})
+        VendaService.registrar_pagamento(venda, HOJE.isoformat(), '10')
+        VendaService.registrar_pagamento(venda, HOJE.isoformat(), '10')
+        saida = StringIO()
+        call_command('conferir_duplicados', stdout=saida)
+        texto = saida.getvalue()
+        self.assertIn('2 possível(is) duplicado(s)', texto)
+        self.assertIn(f'nº {dobrada.id - 1} e nº {dobrada.id}', texto)
+        self.assertIn('Pagamento de Maria', texto)
