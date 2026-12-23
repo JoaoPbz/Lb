@@ -320,23 +320,45 @@ class ClienteERelatorioTest(TestCase):
 
 class ConferirDuplicadosTest(TestCase):
 
-    def test_aponta_venda_e_pagamento_gravados_em_dobro(self):
+    def conferir(self):
         from io import StringIO
         from django.core.management import call_command
-        cliente = fabricas.cliente()
-        produto = fabricas.produto(estoque=5)
         saida = StringIO()
         call_command('conferir_duplicados', stdout=saida)
-        self.assertIn('Nenhum registro duplicado', saida.getvalue())
+        return saida.getvalue()
+
+    def test_aponta_venda_e_pagamento_gravados_em_dobro(self):
+        cliente = fabricas.cliente()
+        produto = fabricas.produto(estoque=5)
+        self.assertIn('Nenhum registro duplicado', self.conferir())
 
         venda = VendaService.criar(cliente.id, HOJE.isoformat(), 'fiado', 0, {produto.id: 1})
         VendaService.criar(cliente.id, HOJE.isoformat(), 'avista', 0, {produto.id: 1})  # forma diferente: não é duplicada
         dobrada = VendaService.criar(cliente.id, HOJE.isoformat(), 'avista', 0, {produto.id: 1})
         VendaService.registrar_pagamento(venda, HOJE.isoformat(), '10')
         VendaService.registrar_pagamento(venda, HOJE.isoformat(), '10')
-        saida = StringIO()
-        call_command('conferir_duplicados', stdout=saida)
-        texto = saida.getvalue()
+        texto = self.conferir()
         self.assertIn('2 possível(is) duplicado(s)', texto)
         self.assertIn(f'nº {dobrada.id - 1} e nº {dobrada.id}', texto)
         self.assertIn('Pagamento de Maria', texto)
+
+    def test_mesmo_valor_com_conteudo_diferente_nao_e_duplicado(self):
+        # Casos reais: dois pacotes diferentes do fornecedor com o mesmo custo, e duas peças
+        # diferentes de mesmo preço vendidas à mesma cliente no mesmo dia
+        cliente = fabricas.cliente()
+        azul = fabricas.produto(codigo='1', cor='Azul', estoque=1)
+        rosa = fabricas.produto(codigo='2', cor='Rosa', estoque=1)
+        VendaService.criar(cliente.id, HOJE.isoformat(), 'fiado', 0, {azul.id: 1})
+        VendaService.criar(cliente.id, HOJE.isoformat(), 'fiado', 0, {rosa.id: 1})
+        item = {'nome': 'Fio', 'tamanho': 'P', 'preco_custo': '12.60', 'preco_venda': '25', 'quantidade': '1'}
+        CompraService.registrar(HOJE.isoformat(), '', [{**item, 'codigo_marca': '181', 'cor': 'Preta'}])
+        CompraService.registrar(HOJE.isoformat(), '', [{**item, 'codigo_marca': '1230', 'cor': 'Pink'}])
+        self.assertIn('Nenhum registro duplicado', self.conferir())
+
+        # Envio em dobro: a segunda compra puxa o produto e a primeira fica vazia
+        dobro = {**item, 'codigo_marca': '999', 'cor': 'Nude', 'preco_custo': '30'}
+        primeira = CompraService.registrar(HOJE.isoformat(), '', [dobro])
+        segunda = CompraService.registrar(HOJE.isoformat(), '', [dobro])
+        texto = self.conferir()
+        self.assertIn('1 possível(is) duplicado(s)', texto)
+        self.assertIn(f'R$ 30,00  [nº {primeira.id} e nº {segunda.id}]', texto)
