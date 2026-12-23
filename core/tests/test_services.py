@@ -264,6 +264,16 @@ class CompraServiceTest(TestCase):
         self.assertFalse(Compra.objects.exists())
         self.assertFalse(Produto.objects.exists())
 
+    def test_envio_duplo_simultaneo_vira_mensagem_e_nao_grava(self):
+        # Simula o outro envio gravando o produto entre a busca e o cadastro (clique duplo em Salvar)
+        from unittest.mock import patch
+        fabricas.produto(codigo='100', cor='Azul', estoque=2)
+        with patch.object(ProdutoRepository, 'buscar_por_sku', return_value=None):
+            with self.assertRaisesMessage(RegraNegocioError, 'enviada duas vezes'):
+                CompraService.registrar(HOJE.isoformat(), '', [self.item(codigo_marca='200'), self.item()])
+        self.assertFalse(Compra.objects.exists())
+        self.assertEqual(Produto.objects.get().quantidade_estoque, 2)
+
 
 class ClienteERelatorioTest(TestCase):
 

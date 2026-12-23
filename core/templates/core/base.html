@@ -68,6 +68,33 @@
             });
         });
 
+        // Um formulário só é enviado uma vez: o clique duplo em "Salvar" gravava a compra/venda em dobro
+        document.addEventListener('submit', function (e) {
+            const form = e.target;
+            if (e.defaultPrevented || form.method !== 'post') return;
+            if (form.dataset.enviando) {
+                e.preventDefault();
+                return;
+            }
+            form.dataset.enviando = '1';
+            // Desabilita depois do envio começar, senão o navegador deixa o botão de fora dos dados
+            setTimeout(function () {
+                form.querySelectorAll('[type="submit"], button:not([type])').forEach(function (botao) {
+                    botao.disabled = true;
+                    botao.dataset.travadoNoEnvio = '1';
+                });
+            });
+        });
+        // Ao voltar pelo navegador a página pode vir da memória com tudo travado
+        window.addEventListener('pageshow', function (e) {
+            if (!e.persisted) return;
+            document.querySelectorAll('form[data-enviando]').forEach(form => delete form.dataset.enviando);
+            document.querySelectorAll('[data-travado-no-envio]').forEach(function (botao) {
+                botao.disabled = false;
+                delete botao.dataset.travadoNoEnvio;
+            });
+        });
+
         // Campos de data vazios começam com a data de hoje (no fuso local)
         const agora = new Date();
         const hoje = new Date(agora.getTime() - agora.getTimezoneOffset() * 60000).toISOString().split('T')[0];

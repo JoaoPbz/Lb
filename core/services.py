@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 
 from .models import Cliente, Compra, ItemProva, ItemVenda, Produto, Prova, Venda
@@ -144,22 +144,32 @@ class CompraService:
             raise RegraNegocioError('Adicione ao menos um produto à compra.')
         total = sum((i['preco_custo'] * i['quantidade'] for i in validados), ZERO)
 
-        with transaction.atomic():
-            compra = Compra.objects.create(data=data, valor_total=total, observacoes=(observacoes or '').strip() or None)
-            for item in validados:
-                quantidade = item.pop('quantidade')
-                produto = ProdutoRepository.buscar_por_sku(item['codigo_marca'], item['tamanho'], item['cor'])
-                if produto is None:
-                    Produto.objects.create(**item, quantidade_estoque=quantidade, compra=compra)
-                    continue
-                produto.nome = item['nome']
-                produto.preco_custo = item['preco_custo']
-                produto.preco_venda = item['preco_venda']
-                produto.quantidade_estoque = F('quantidade_estoque') + quantidade
-                produto.ativo = True
-                produto.compra = compra
-                produto.save()
+        try:
+            with transaction.atomic():
+                compra = Compra.objects.create(
+                    data=data, valor_total=total, observacoes=(observacoes or '').strip() or None)
+                for item in validados:
+                    CompraService._entrar_no_estoque(item, compra)
+        except IntegrityError:
+            # Outro envio cadastrou o mesmo produto no mesmo instante (ex.: clique duplo em Salvar)
+            raise RegraNegocioError('Esta compra foi enviada duas vezes ao mesmo tempo, e esta segunda vez não foi '
+                                    'salva. Confira o estoque antes de registrar de novo.')
         return compra
+
+    @staticmethod
+    def _entrar_no_estoque(item, compra):
+        quantidade = item.pop('quantidade')
+        produto = ProdutoRepository.buscar_por_sku(item['codigo_marca'], item['tamanho'], item['cor'])
+        if produto is None:
+            Produto.objects.create(**item, quantidade_estoque=quantidade, compra=compra)
+            return
+        produto.nome = item['nome']
+        produto.preco_custo = item['preco_custo']
+        produto.preco_venda = item['preco_venda']
+        produto.quantidade_estoque = F('quantidade_estoque') + quantidade
+        produto.ativo = True
+        produto.compra = compra
+        produto.save()
 
 
 class VendaService:
